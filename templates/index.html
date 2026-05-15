@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Data Analyst Chart Bot</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@sgratzl/chartjs-chart-boxplot@4.4.1/build/index.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --text: #e7ecf3;
+      --muted: #8b9cb3;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 2rem 1rem;
+    }
+    .wrap { width: 100%; max-width: 720px; }
+    h1 { font-size: 1.75rem; margin: 0 0 0.25rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; font-size: 0.95rem; }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+      border: 1px solid #2a3548;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      padding: 0.75rem;
+      border-radius: 8px;
+      border: 1px solid #2a3548;
+      background: #0f1419;
+      color: var(--text);
+      font-size: 1rem;
+      resize: vertical;
+    }
+    select {
+      width: 100%;
+      padding: 0.5rem;
+      border-radius: 8px;
+      border: 1px solid #2a3548;
+      background: #0f1419;
+      color: var(--text);
+      margin-bottom: 1rem;
+    }
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+    button {
+      flex: 1;
+      min-width: 140px;
+      padding: 0.65rem 1rem;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .primary { background: var(--accent); color: white; }
+    .secondary { background: #2a3548; color: var(--text); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-top: 0.5rem; }
+    .chart-box { position: relative; height: 400px; }
+    .footer { font-size: 0.8rem; color: var(--muted); margin-top: 1rem; }
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.6);
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal.show { display: flex; }
+    .modal-inner {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 1.5rem;
+      max-width: 400px;
+      margin: 1rem;
+      border: 1px solid #2a3548;
+    }
+    .modal-inner h2 { margin: 0 0 0.75rem; font-size: 1.1rem; color: var(--danger); }
+    .modal-inner p { margin: 0 0 1rem; line-height: 1.5; }
+    .help-box {
+      background: #0f1419;
+      border: 1px solid #2a3548;
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      margin-bottom: 1rem;
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    .help-box strong { color: var(--accent); }
+    .help-box .reason { color: #93c5fd; margin-top: 0.35rem; }
+    .help-box .example { color: var(--muted); font-size: 0.85rem; margin-top: 0.35rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Data Analyst Chart Bot</h1>
+    <p class="sub">Flask + Chart.js · simple data is instant · nothing saved to disk</p>
+
+    <div class="card">
+      <label for="provider">AI provider (complex text only)</label>
+      <select id="provider">
+        {% for p in providers %}
+        <option value="{{ p.id }}" {% if p.id == default_provider %}selected{% endif %}>{{ p.label }}</option>
+        {% endfor %}
+        {% if not providers %}
+        <option value="">No API key in .env</option>
+        {% endif %}
+      </select>
+
+      <label for="chartType">What type of chart do you need?</label>
+      <select id="chartType">
+        {% for tid, info in chart_types.items() %}
+        <option value="{{ tid }}">{{ info.label }}</option>
+        {% endfor %}
+      </select>
+
+      <div class="help-box" id="chartHelp">
+        <div><strong>When to use:</strong> <span id="helpWhen">{{ chart_types.auto.when }}</span></div>
+        <div class="example"><strong>Example input:</strong> <span id="helpExample">{{ chart_types.auto.example }}</span></div>
+        <div class="reason" id="helpReason"></div>
+      </div>
+
+      <label for="data">Enter your data as text</label>
+      <textarea id="data" placeholder="Q1 120, Q2 150, Q3 180, Q4 200"></textarea>
+
+      <div class="row" style="margin-top: 1rem;">
+        <button type="button" class="primary" id="btnGen">Generate chart</button>
+        <button type="button" class="secondary" id="btnClear">Clear</button>
+      </div>
+    </div>
+
+    <div class="card" id="resultCard" style="display: none;">
+      <h2 id="chartTitle" style="margin: 0 0 0.5rem; font-size: 1.2rem;"></h2>
+      <p class="meta" id="chartMeta"></p>
+      <div class="chart-box">
+        <canvas id="chartCanvas"></canvas>
+      </div>
+    </div>
+
+    <p class="footer">Charts render in your browser only. Text is sent to your chosen AI only when local parsing fails.</p>
+  </div>
+
+  <div id="modal" class="modal" role="alertdialog" aria-labelledby="modalTitle">
+    <div class="modal-inner">
+      <h2 id="modalTitle">Cannot create graph</h2>
+      <p id="modalMsg"></p>
+      <button type="button" class="primary" id="btnModalOk" style="width: 100%;">OK</button>
+    </div>
+  </div>
+
+  <script>
+    const CHART_GUIDE = {{ chart_types | tojson }};
+    let chartInstance = null;
+    let recommendTimer = null;
+    const $ = (id) => document.getElementById(id);
+
+    function updateHelpFromGuide(typeId) {
+      const g = CHART_GUIDE[typeId] || CHART_GUIDE.auto;
+      $("helpWhen").textContent = g.when;
+      $("helpExample").textContent = g.example;
+      $("helpReason").textContent = "";
+    }
+
+    function updateRecommendation() {
+      const text = $("data").value.trim();
+      if (!text) {
+        updateHelpFromGuide($("chartType").value);
+        return;
+      }
+      fetch("/api/recommend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      })
+        .then((r) => r.json())
+        .then((rec) => {
+          $("helpReason").textContent = rec.reason ? "Tip: " + rec.reason : "";
+          if ($("chartType").value === "auto" && rec.type && rec.type !== "auto") {
+            $("helpReason").textContent += " Suggested: " + (CHART_GUIDE[rec.type]?.label || rec.type) + ".";
+          }
+        })
+        .catch(() => {});
+    }
+
+    $("chartType").onchange = () => updateHelpFromGuide($("chartType").value);
+    $("data").oninput = () => {
+      clearTimeout(recommendTimer);
+      recommendTimer = setTimeout(updateRecommendation, 400);
+    };
+    updateHelpFromGuide("auto");
+
+    function showModal(msg) {
+      $("modalMsg").textContent = msg;
+      $("modal").classList.add("show");
+    }
+    $("btnModalOk").onclick = () => $("modal").classList.remove("show");
+
+    // Parse axis limits directly from raw text — more reliable than AI extraction
+    // Looks for patterns like "0 to 80,000", "0 to 800", "scale is 0 to 25", etc.
+    function parseAxisLimits(text) {
+      const ranges = [];
+      // Match "N to N" or "N – N" patterns, numbers may have commas
+      const re = /(\d[\d,]*)\s*(?:to|–|-)\s*(\d[\d,]*)/gi;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const lo = parseFloat(m[1].replace(/,/g, ""));
+        const hi = parseFloat(m[2].replace(/,/g, ""));
+        if (!isNaN(lo) && !isNaN(hi) && hi > lo) ranges.push([lo, hi]);
+      }
+      if (ranges.length === 0) return null;
+      // Sort by magnitude — larger range = x-axis, smaller = y-axis
+      ranges.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+      return {
+        xMin: ranges[0][0], xMax: ranges[0][1],
+        yMin: ranges.length > 1 ? ranges[1][0] : 0,
+        yMax: ranges.length > 1 ? ranges[1][1] : null
+      };
+    }
+
+    function renderChart(payload, rawText) {
+      const type = (payload.chart_type || "bar").toLowerCase();
+      const labels = payload.labels || [];
+      const ds = payload.datasets[0];
+      const values = ds.data;
+      const dsLabel = ds.label || "";
+      const chartTitle = payload.title || "Chart";
+      const ctx = $("chartCanvas").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+
+      const colors = ["#3b82f6","#22c55e","#f59e0b","#ef4444","#a855f7","#06b6d4"];
+      const bg = labels.map((_, i) => colors[i % colors.length]);
+      const tickColor = "#8b9cb3";
+      const gridColor = "rgba(255,255,255,0.07)";
+      const payloadXLabel = payload.x_label || "";
+      const payloadYLabel = payload.y_label || "";
+
+      const commonScales = (xLabel, yLabel, beginAtZero = true) => ({
+        x: {
+          title: { display: !!xLabel, text: xLabel, color: tickColor, font: { size: 12, weight: "500" } },
+          ticks: { color: tickColor, maxRotation: 45, minRotation: 0 },
+          grid: { color: gridColor }
+        },
+        y: {
+          beginAtZero,
+          title: { display: !!yLabel, text: yLabel, color: tickColor, font: { size: 12, weight: "500" } },
+          ticks: { color: tickColor, callback: (v) => typeof v === "number" ? v.toLocaleString() : v },
+          grid: { color: gridColor }
+        }
+      });
+
+      const commonPlugins = (showLegend = false) => ({
+        legend: { display: showLegend, labels: { color: tickColor } },
+        title: { display: !!chartTitle, text: chartTitle, color: "#e7ecf3", font: { size: 15, weight: "600" }, padding: { bottom: 12 } }
+      });
+
+      // ── Pie / Doughnut ──────────────────────────────────────────────
+      if (type === "pie" || type === "doughnut") {
+        chartInstance = new Chart(ctx, {
+          type: type === "doughnut" ? "doughnut" : "pie",
+          data: { labels, datasets: [{ data: values, backgroundColor: bg, borderWidth: 2, borderColor: "#1a2332" }] },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              ...commonPlugins(true),
+              legend: { position: "bottom", labels: { color: tickColor, padding: 16 } },
+              tooltip: {
+                callbacks: {
+                  label: (c) => {
+                    const total = c.dataset.data.reduce((a, b) => a + b, 0);
+                    const pct = total > 0 ? ((c.parsed / total) * 100).toFixed(1) : 0;
+                    return ` ${c.label}: ${c.parsed.toLocaleString()} (${pct}%)`;
+                  }
+                }
+              }
+            }
+          }
+        });
+
+      // ── Scatter ─────────────────────────────────────────────────────
+      } else if (type === "scatter") {
+        const xLabel = payloadXLabel || "X";
+        const yLabel = payloadYLabel || "Y";
+
+        // Map dataset label → color
+        const namedColors = {
+          blue: "#3b82f6", orange: "#f97316", red: "#ef4444", green: "#22c55e",
+          purple: "#a855f7", cyan: "#06b6d4", yellow: "#eab308", pink: "#ec4899",
+          gray: "#6b7280", brown: "#92400e"
+        };
+        const fallbackColors = ["#3b82f6","#f97316","#22c55e","#ef4444","#a855f7","#06b6d4"];
+
+        const scatterDatasets = payload.datasets.map((d, i) => {
+          const key = (d.label || "").toLowerCase().trim();
+          const color = namedColors[key] || fallbackColors[i % fallbackColors.length];
+          return {
+            label: d.label || `Series ${i + 1}`,
+            data: d.data,
+            backgroundColor: color + "cc",
+            borderColor: color,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            type: "scatter"
+          };
+        });
+
+        // Build trendline datasets (drawn as line type on same chart)
+        const trendlineColors = { red: "#ef4444", blue: "#3b82f6", green: "#22c55e", black: "#000", orange: "#f97316" };
+        const trendlines = payload.trendlines || [];
+
+        // Use AI-provided limits, then fall back to parsing raw text, then auto
+        const textLimits = rawText ? parseAxisLimits(rawText) : null;
+        const xMin = payload.x_min != null ? payload.x_min : (textLimits ? textLimits.xMin : 0);
+        const xMax = payload.x_max != null ? payload.x_max : (textLimits ? textLimits.xMax : null);
+        const yMin = payload.y_min != null ? payload.y_min : (textLimits ? textLimits.yMin : 0);
+        const yMax = payload.y_max != null ? payload.y_max : (textLimits ? textLimits.yMax : null);
+
+        trendlines.forEach((tl) => {
+          const slope = tl.slope || 0;
+          const intercept = tl.intercept || 0;
+          const tlColor = trendlineColors[(tl.color || "red").toLowerCase()] || "#ef4444";
+          const x0 = xMin;
+          const x1 = xMax || 80000;
+          scatterDatasets.push({
+            label: tl.label || "Trend",
+            data: [{ x: x0, y: slope * x0 + intercept }, { x: x1, y: slope * x1 + intercept }],
+            type: "line",
+            borderColor: tlColor,
+            borderWidth: 2.5,
+            backgroundColor: "transparent",
+            pointRadius: 0,
+            fill: false,
+            tension: 0
+          });
+        });
+
+        const hasLegend = scatterDatasets.length > 1;
+        chartInstance = new Chart(ctx, {
+          type: "scatter",
+          data: { datasets: scatterDatasets },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              ...commonPlugins(hasLegend),
+              tooltip: {
+                callbacks: {
+                  label: (c) => {
+                    if (c.dataset.type === "line") return null;
+                    return ` ${c.dataset.label}: (${c.parsed.x.toLocaleString()}, ${c.parsed.y.toLocaleString()})`;
+                  }
+                }
+              }
+            },
+            scales: {
+              x: {
+                type: "linear",
+                min: xMin,
+                ...(xMax != null ? { max: xMax } : {}),
+                title: { display: !!xLabel, text: xLabel, color: tickColor, font: { size: 12, weight: "500" } },
+                ticks: { color: tickColor, callback: (v) => v.toLocaleString() },
+                grid: { color: gridColor }
+              },
+              y: {
+                min: yMin,
+                ...(yMax != null ? { max: yMax } : {}),
+                title: { display: !!yLabel, text: yLabel, color: tickColor, font: { size: 12, weight: "500" } },
+                ticks: { color: tickColor, callback: (v) => v.toLocaleString() },
+                grid: { color: gridColor }
+              }
+            }
+          }
+        });
+
+      // ── Histogram ───────────────────────────────────────────────────
+      } else if (type === "histogram") {
+        const rawValues = values.map(Number).filter(v => !isNaN(v));
+        const binCount = Math.max(5, Math.min(20, Math.ceil(Math.sqrt(rawValues.length))));
+        const min = Math.min(...rawValues);
+        const max = Math.max(...rawValues);
+        const binWidth = (max - min) / binCount || 1;
+        const bins = Array.from({ length: binCount }, (_, i) => ({
+          label: `${(min + i * binWidth).toFixed(1)}–${(min + (i + 1) * binWidth).toFixed(1)}`,
+          count: 0
+        }));
+        rawValues.forEach(v => {
+          let idx = Math.floor((v - min) / binWidth);
+          if (idx >= binCount) idx = binCount - 1;
+          bins[idx].count++;
+        });
+        const xLabel = payloadXLabel || dsLabel || "Value";
+        const yLabel = payloadYLabel || "Frequency";
+        chartInstance = new Chart(ctx, {
+          type: "bar",
+          data: {
+            labels: bins.map(b => b.label),
+            datasets: [{
+              label: dsLabel || "Frequency",
+              data: bins.map(b => b.count),
+              backgroundColor: "#3b82f6",
+              borderColor: "#1e40af",
+              borderWidth: 1,
+              barPercentage: 1.0,
+              categoryPercentage: 1.0
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { ...commonPlugins(false) },
+            scales: commonScales(xLabel, yLabel, true)
+          }
+        });
+
+      // ── Box Plot ─────────────────────────────────────────────────────
+      } else if (type === "boxplot") {
+        // values is array of arrays: [[g1 values], [g2 values], ...]
+        const xLabel = payloadXLabel || "Group";
+        const yLabel = payloadYLabel || "Value";
+        chartInstance = new Chart(ctx, {
+          type: "boxplot",
+          data: {
+            labels,
+            datasets: [{
+              label: dsLabel || "Distribution",
+              data: values,  // each element is an array of numbers
+              backgroundColor: "rgba(59,130,246,0.3)",
+              borderColor: "#3b82f6",
+              borderWidth: 2,
+              outlierColor: "#ef4444",
+              medianColor: "#22c55e"
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { ...commonPlugins(false) },
+            scales: commonScales(xLabel, yLabel, false)
+          }
+        });
+
+      // ── Bar / Line ───────────────────────────────────────────────────
+      } else {
+        const timePattern = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4]|\d{4})/i;
+        const xLabel = payloadXLabel || (labels.some(l => timePattern.test(l.trim())) ? "Period" : "Category");
+        const yLabel = payloadYLabel || (dsLabel && dsLabel !== "Values" ? dsLabel : "");
+        const isLine = type === "line";
+        chartInstance = new Chart(ctx, {
+          type: isLine ? "line" : "bar",
+          data: {
+            labels,
+            datasets: [{
+              label: dsLabel || "",
+              data: values,
+              backgroundColor: isLine ? "rgba(59,130,246,0.15)" : "#3b82f6",
+              borderColor: "#3b82f6",
+              borderWidth: isLine ? 2.5 : 0,
+              fill: isLine,
+              tension: 0.35,
+              pointRadius: isLine ? 4 : 0,
+              pointHoverRadius: isLine ? 6 : 0,
+              pointBackgroundColor: "#3b82f6"
+            }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: {
+              ...commonPlugins(!!(dsLabel && dsLabel !== "Values")),
+              tooltip: { callbacks: { label: (c) => ` ${yLabel || c.dataset.label || "Value"}: ${c.parsed.y.toLocaleString()}` } }
+            },
+            scales: commonScales(xLabel, yLabel, Math.min(...values) >= 0)
+          }
+        });
+      }
+
+      $("resultCard").style.display = "block";
+    }
+
+    $("btnClear").onclick = () => {
+      $("data").value = "";
+      $("resultCard").style.display = "none";
+      if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+    };
+
+    $("btnGen").onclick = async () => {
+      const text = $("data").value.trim();
+      if (!text) { showModal("Please enter some text with data."); return; }
+
+      const btn = $("btnGen");
+      btn.disabled = true;
+      btn.textContent = "Generating…";
+
+      try {
+        const res = await fetch("/api/chart", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            provider: $("provider").value,
+            chart_type: $("chartType").value
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          showModal(data.message || "Could not create a graph for this input.");
+          return;
+        }
+        $("chartTitle").textContent = data.title || "Chart";
+        const src = data.source === "local" ? "parsed locally" : data.source;
+        $("chartMeta").textContent = `${data.chart_type} chart · ${src} · ${data.seconds}s`;
+        renderChart(data.payload, text);
+      } catch (e) {
+        showModal("Network error. Is the server running?");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Generate chart";
+      }
+    };
+  </script>
+</body>
+</html>
